@@ -10,36 +10,33 @@ from opentelemetry.context import Context
 import pyroscope
 
 PROFILE_ID_SPAN_ATTRIBUTE_KEY = 'pyroscope.profile.id'
-PROFILE_ID_PYROSCOPE_TAG_KEY = 'span_id'
-SPAN_NAME_PYROSCOPE_TAG_KEY = 'span_name'
-TRACE_ID_PYROSCOPE_TAG_KEY = 'trace_id'
 
-def _is_root_span(span: Span):
+
+def _is_root_span(span: ReadableSpan) -> bool:
     return span.parent is None or span.parent.is_remote
 
-def _get_span_id(span: Span):
-    return format(span.context.span_id, "016x")
-
-def _get_trace_id(span: Span):
-    return format(span.context.trace_id, "032x")
 
 # A span processor that sets a common identifier in spans and profiling samples, so that they can be linked together.
+# For the lifetime of each root span it sets the tracing context of the calling thread, which the Signal CPU profiler
+# keeps in pthread specifics and records with every sample of the thread.
 class PyroscopeSpanProcessor(SpanProcessor):
 
     def on_start(
         self, span: Span, parent_context: typing.Optional[Context] = None
     ) -> None:
-        if _is_root_span(span):
-            span.set_attribute(PROFILE_ID_SPAN_ATTRIBUTE_KEY, _get_span_id(span))
-            pyroscope.add_thread_tag(PROFILE_ID_PYROSCOPE_TAG_KEY, _get_span_id(span))
-            pyroscope.add_thread_tag(SPAN_NAME_PYROSCOPE_TAG_KEY, span.name)
-            pyroscope.add_thread_tag(TRACE_ID_PYROSCOPE_TAG_KEY, _get_trace_id(span))
+        if not _is_root_span(span):
+            return
+        context = span.get_span_context()
+        span.set_attribute(PROFILE_ID_SPAN_ATTRIBUTE_KEY, format(context.span_id, "016x"))
+        pyroscope.set_tracing_context(
+            context.span_id,
+            pyroscope.register_span_name(span.name),
+            context.trace_id,
+        )
 
     def on_end(self, span: ReadableSpan) -> None:
         if _is_root_span(span):
-            pyroscope.remove_thread_tag(PROFILE_ID_PYROSCOPE_TAG_KEY, _get_span_id(span))
-            pyroscope.remove_thread_tag(SPAN_NAME_PYROSCOPE_TAG_KEY, span.name)
-            pyroscope.remove_thread_tag(TRACE_ID_PYROSCOPE_TAG_KEY, _get_trace_id(span))
+            pyroscope.clear_tracing_context()
 
     def shutdown(self) -> None:
         pass
