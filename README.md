@@ -16,8 +16,9 @@ pip install pyroscope-otel
 
 ## Pyroscope Configuration (Required)
 
-Pyroscope must be configured before creating any spans. This is mandatory for all setups:
+Pyroscope must be configured with the Signal CPU profiler before creating any spans. This is mandatory for all setups:
 ```python
+import pyroscope
 from pyroscope import configure as pyroscope_configure
 
 # Local setup (default)
@@ -25,6 +26,7 @@ pyroscope_configure(
     app_name="my-app",
     server_address="http://localhost:4040",
     sample_rate=100,
+    cpu_implementation=pyroscope.ProfilerImplementation.Signal,
 )
 
 # Grafana Cloud setup (uncomment and update with your credentials)
@@ -35,6 +37,7 @@ pyroscope_configure(
 #     basic_auth_username="<your-username>",  # Optional: username for basic auth (Grafana Cloud)
 #     basic_auth_password="<your-password>",  # Optional: password for basic auth (Grafana Cloud)
 #     sample_rate=100,
+#     cpu_implementation=pyroscope.ProfilerImplementation.Signal,
 # )
 ```
 
@@ -42,11 +45,13 @@ pyroscope_configure(
 
 The `PyroscopeSpanProcessor` automatically attaches the profile identifier (`pyroscope.profile.id`) as an attribute to the **root span** of each trace. This creates a direct link between traces and their corresponding performance profiles in Grafana Tempo, allowing you to navigate from any trace to the exact performance profile data for that transaction.
 
-On the profiling side, the processor adds these thread-level Pyroscope tags for the lifetime of the root span (child spans running on the same thread inherit them via the thread-local state):
+On the profiling side, the processor sets the tracing context of the Signal CPU profiler for the lifetime of the root span, with `pyroscope.set_tracing_context`. Like the Pyroscope Java agent, the profiler keeps it per thread in pthread specifics (the span name as an index into a registry of names) and records it with every sample of the thread, so child spans running on the same thread share it. Samples carry these labels:
 
 * `span_id`: the root span's ID (16 hex chars).
 * `span_name`: the root span's name.
 * `trace_id`: the trace ID (32 hex chars). Enables filtering profile samples by trace on the Pyroscope server.
+
+The PySpy CPU profiler does not record the tracing context. Span names are kept for the life of the process, so root span names should come from a bounded set.
 
 ## Manual Instrumentation
 
@@ -102,7 +107,7 @@ provider.add_span_processor(PyroscopeSpanProcessor())
 
 ## Integration Checklist
 
-- ✅ Pyroscope configured with `pyroscope_configure()`
+- ✅ Pyroscope configured with `pyroscope_configure()` and the Signal CPU profiler
 - ✅ OpenTelemetry `TracerProvider` created
 - ✅ `PyroscopeSpanProcessor` registered with `add_span_processor()`
 - ✅ Trace exporter configured (Grafana Tempo, etc.)
@@ -115,6 +120,7 @@ provider.add_span_processor(PyroscopeSpanProcessor())
 |-------|----------|
 | `pyroscope.profile.id` not in spans | Ensure `PyroscopeSpanProcessor` was registered with `add_span_processor()` |
 | Profiles not appearing in Pyroscope | Verify `pyroscope_configure()` is called before creating spans |
+| Profiles have no `span_id` labels | Configure Pyroscope with `cpu_implementation=pyroscope.ProfilerImplementation.Signal` |
 | Traces not exporting | Check trace exporter configuration and credentials |
 | Auto-instrumentation not working | Manually add `PyroscopeSpanProcessor()` after initializing the provider |
 
